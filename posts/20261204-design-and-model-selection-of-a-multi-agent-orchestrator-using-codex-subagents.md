@@ -246,6 +246,10 @@ External SDKs, databases, and custom thread management systems are not needed in
 ```toml
 model = "gpt-6.2-sol"
 model_reasoning_effort = "medium"
+
+[agents]
+enabled = true
+max_concurrent_threads_per_session = 3
 ```
 
 The parent thread is used as the Orchestrator.
