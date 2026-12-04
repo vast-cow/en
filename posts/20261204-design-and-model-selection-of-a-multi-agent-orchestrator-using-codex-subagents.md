@@ -31,7 +31,7 @@ The system consists of the following four agents.
 |---|---|:---:|:---:|
 | Orchestrator | Manage progress, confirm validation, manage commits, and decide completion | No | When authorized |
 | Implementer | Implement the assigned change and its regression tests | Yes | No |
-| Auditor | Independently review the cumulative task changes | No | No |
+| Auditor | Independently review the cumulative task diff and affected behavior | No | No |
 | Repair Planner | Triage audit findings and design logical repair units | No | No |
 
 The Orchestrator serves as the parent thread, and the remaining three are launched as Codex Subagents. The Orchestrator owns staging and commits so that the Implementer cannot decide when its own work meets the commit criteria.
@@ -41,7 +41,7 @@ The Orchestrator serves as the parent thread, and the remaining three are launch
 1. The Orchestrator records the invoking Git state and determines whether local commits are authorized. Before implementation, it records the initial commit of the selected checkout as `BASE_SHA`.
 2. The Implementer completes the initial implementation and regression tests, stops editing, and returns `READY_FOR_VALIDATION` with the relevant diff.
 3. The Orchestrator confirms authorization and the intended diff, then commits with the standard Git hooks and records `PENDING` in the ledger. It runs the required checks on that commit and records the results. When commits are omitted, it runs the same checks on the working-tree state handed back by the Implementer.
-4. If a required check fails, the Orchestrator keeps the failed commit and records the failure. A fixable failure goes back to the Implementer within the existing attempt limits. The correction goes through the same handoff, commit, and validation steps. A fresh Auditor reviews the cumulative diff only after the required checks pass.
+4. If a required check fails, the Orchestrator keeps the failed commit and records the failure. A fixable failure goes back to the Implementer within the existing attempt limits. The correction goes through the same handoff, commit, and validation steps. A fresh Auditor reviews the cumulative diff only after the required checks pass. For every initial audit and re-audit, the Orchestrator derives the target features, expected behavior, and acceptance criteria for the full task from the original user request. It sends them with the cumulative diff and validation results.
 5. The Repair Planner triages any findings. The Orchestrator evaluates completion and obtains an ordered repair plan if further fixes are needed.
 6. The Implementer completes the approved repair units one at a time, returning `READY_FOR_VALIDATION` and the relevant diff for each. The Orchestrator repeats the commit and validation steps for each unit before assigning the next.
 7. Once the entire batch is implemented and validated, a fresh Auditor reviews the cumulative task diff once for that batch. The process stops as `COMPLETE` when all conditions are met or as `BLOCKED` when a blocker cannot be resolved or a workflow limit prevents further work.
@@ -121,7 +121,7 @@ By separating the consideration of repair methods into the Repair Planner, the I
 
 ### 3.3. Auditor: GPT-6.2 Astra / xhigh
 
-The Auditor independently examines the task's cumulative changes at the validated revision.
+The Auditor independently reviews the full cumulative task diff in the validated state. In existing code, it follows the callers, dependencies, and integrations affected by the target features or the current changes. Each finding explains its connection to a target feature or change.
 
 In this configuration, it is the agent where reasoning capability is particularly emphasized.
 
@@ -132,7 +132,7 @@ The audit targets include the following:
 - Edge cases
 - Race conditions in concurrent processing
 - Security issues
-- Regressions to existing functionality
+- Regressions in affected existing functionality
 - Test validity
 - Unnecessary changes
 - Error handling
@@ -361,12 +361,23 @@ not the implementer's confidence or justification.
 
 ## Review
 
-Inspect the full relevant diff against its base,
-including changed files, callers, dependencies,
-integrations, and affected existing behavior.
+Use the target features, expected behavior, and acceptance criteria
+provided for the full series of work in this audit round. Examine
+the entire cumulative task diff against its base, including any
+unintended changes. Inspect existing callers, dependencies, and
+integrations only as far as the target features or current changes
+affect them.
+
+If existing code contributes to a failure in a target feature,
+follow that path. Leave unrelated pre-existing bugs outside
+reproduction, root-cause investigation, and audit findings.
+For refresh token rotation, trace existing callers that allow
+token reuse. Unrelated display defects are outside the audit scope.
 
 When given BASE_SHA and HEAD_SHA, inspect the cumulative task
-diff and code at those revisions. Record HEAD_SHA in the report.
+diff and code at those revisions. For an uncommitted review, use
+the supplied validated working-tree state and cumulative task diff.
+Record the exact reviewed state in the report.
 
 Evaluate:
 
@@ -415,7 +426,7 @@ For every finding, provide:
 - Concrete failure scenario
 - Evidence
 - Actual or potential impact
-- Scope: IN_SCOPE | OUT_OF_SCOPE | UNCERTAIN
+- Specific connection to a target feature, its expected behavior, or a current change
 - Confidence: VERIFIED | SUSPECTED
 - Estimated fix cost and risk
 - Suggested verification method
@@ -448,7 +459,7 @@ REVIEWED_STATE:
 Identify the exact revision or working-tree state reviewed.
 
 REVIEW_SCOPE:
-Files, integrations, and behavior inspected.
+Target features, changed files, and affected existing code inspected.
 
 ACCEPTANCE:
 Satisfied, violated, or unverified criteria.
@@ -492,6 +503,11 @@ the smallest effective remediation.
 Prioritize correctness, security, and simplicity.
 
 ## Triage
+
+Confirm each finding's connection to a target feature or current
+change before investigating its cause. Reject unrelated pre-existing
+issues as out of scope and exclude them from repair units and
+re-audit triggers.
 
 Match current findings to the ledger by root cause.
 Re-evaluate a previously decided finding under the same ID only
@@ -546,8 +562,8 @@ Valid issue that can wait. Record the deferral reason
 and acceptable residual risk.
 
 REJECT:
-False positive or invalid finding.
-Provide concrete counterevidence.
+False positive, invalid finding, or unrelated pre-existing issue.
+Provide the evidence for the rejection.
 
 INVESTIGATE:
 Specify the facts to confirm and the evidence needed for a
@@ -757,9 +773,10 @@ Auditor:
   - Multi-Agent V1: fork_context=false
 - Never rely on default fork behavior.
 - Never reuse an auditor from a previous review cycle.
-- Provide only original requirements, acceptance
-  criteria, scope, code state, and factual
-  validation evidence.
+- For every audit, provide the full task's target features,
+  expected behavior, and acceptance criteria derived from the
+  original user request. Include the cumulative task diff,
+  exact code state, and factual validation evidence.
 - Do not provide implementation justifications,
   self-assessments, previous audit conclusions,
   or repair planner decisions before the independent
@@ -962,30 +979,26 @@ an independent blind review was performed.
 Verify the selected worktree path and branch before reviewing.
 When local commits are enabled, confirm its HEAD matches the
 latest recorded task commit, or BASE_SHA if no commit was needed.
-Capture that revision as HEAD_SHA. Provide:
-
-- Selected worktree path and branch
-- Original task base commit (BASE_SHA)
-- Current committed revision (HEAD_SHA)
-- Full relevant diff from BASE_SHA to HEAD_SHA
-- Validation evidence for HEAD_SHA
-
-Review the cumulative task diff and inspect affected existing
-behavior, callers, dependencies, and integrations at HEAD_SHA.
-Record the exact reviewed commit hash.
+Capture that validated revision as HEAD_SHA. Collect the entire
+cumulative task diff from BASE_SHA to HEAD_SHA.
 
 When reviewing without commits, record the exact validated
-working-tree state, including relevant untracked additions.
-Review the full task diff from the selected checkout's initial state.
+working-tree state. Collect the cumulative task diff from the
+checkout's initial state, including staged, unstaged, and
+untracked task changes. Exclude unrelated pre-existing changes
+using the recorded initial state.
 
 ## Review Input
 
-Provide only:
-- Original user requirements
-- Acceptance criteria
-- Repository base and initial state
-- Current code state and full relevant diff
-- Factual validation commands and results
+For every initial audit and re-audit, derive a self-contained
+description of the full task from the original user requirements.
+Provide:
+
+- Target features for the full series of changes and their expected behavior
+- Acceptance criteria and relevant scope constraints
+- Selected worktree path, branch, initial state, and BASE_SHA
+- Exact validated state and full cumulative task diff
+- Factual validation commands and results for that state
 
 Do not provide:
 - Implementer's conversation history
@@ -995,8 +1008,11 @@ Do not provide:
 - Repair planner decisions
 - The task ledger or annotated repair history
 
-Require critical review of the full relevant diff,
-including callers and integrations.
+Require review of the entire cumulative task diff and the
+existing code specifically affected by the target features or
+current changes. Require each finding to identify that connection.
+Exclude unrelated pre-existing bugs from reproduction and
+root-cause investigation.
 
 Wait for the auditor to finish.
 
@@ -1018,13 +1034,18 @@ Close the completed auditor.
 
 # Step 6: Triage
 
+Use the connection to a target feature or current change to
+determine whether a finding belongs in the task. Exclude unrelated
+pre-existing bugs from investigation, repair plans, and reasons
+to start a re-audit.
+
 When findings exist, delegate triage
 to the repair_planner.
 
 Provide:
-- Requirements and acceptance criteria
+- Target features, expected behavior, scope, and acceptance criteria
 - Current code state
-- Audit findings
+- Audit findings and their connection to the task
 - Validation evidence
 - Previous repair attempts
 - Finding ledger
@@ -1092,7 +1113,7 @@ If targeted investigation is pending:
 - Return to Triage with the evidence. An unchanged code state
   with valid review and validation evidence needs no new audit.
 
-If actionable issues require fixes:
+If actionable in-scope issues require fixes:
 - Confirm the repair limits allow the fixes and the review limit
   allows a fresh audit afterward. Report BLOCKED if either limit
   prevents required work.
@@ -1357,6 +1378,9 @@ Start Codex and invoke the Skill as follows:
 $verified-implement
 
 Add a refresh token rotation feature to user authentication.
+A successful refresh must issue a new token and invalidate the
+used token. Reject expired tokens and allow at most one successful
+refresh when concurrent requests present the same token.
 
 Create a local Git commit as soon as the initial implementation
 or each logical repair unit is ready. Run the required checks on
@@ -1391,7 +1415,7 @@ Creating a new thread each time would incur the cost of re-investigating the cod
 
 ### Why the Auditor is newly created each time
 
-The Auditor evaluates the cumulative changes at the current revision using the original requirements and factual validation evidence. Previous audit conclusions and repair decisions stay outside the review input.
+Each fresh Auditor receives the same task-wide description of the target features, expected behavior, and acceptance criteria, derived from the original user request. The cumulative diff and factual validation evidence reflect the current validated state. Previous audit conclusions and repair decisions stay outside the review input.
 
 This is close to the concept of Cold Review or Blind Review.
 
@@ -1470,13 +1494,15 @@ The refresh token rotation example would have the following history. The hashes 
 
 ### Independent Audit Scope
 
-Record `BASE_SHA` from the checkout selected for the task. Before launching the Auditor, pin `HEAD_SHA` to the validated revision in that checkout. Run the following command using the recorded task worktree path.
+Record `BASE_SHA` from the checkout selected for the task. For an audit with commits, pin `HEAD_SHA` to the validated revision before launching the Auditor. Run the following command using the recorded task worktree path.
 
 ```bash
 git -C "$TASK_WORKTREE" diff "$BASE_SHA" "$HEAD_SHA"
 ```
 
-`git diff HEAD~1 HEAD` covers only the tip commit and omits earlier task changes. The Auditor reviews the cumulative task diff and its effects on existing callers, dependencies, and integrations. Record the reviewed hash in the task ledger so it can be matched against the final `HEAD`.
+`git diff HEAD~1 HEAD` covers only the tip commit and omits earlier task changes. When commits are omitted, collect the full task diff from the selected checkout's initial state to the validated working tree, including untracked task files. Record the exact state reviewed in the ledger. For a committed review, the recorded hash can be matched against the final `HEAD`.
+
+Review the entire cumulative diff. In existing code, trace only the paths affected by a target feature or the current changes, and explain that connection in each finding. For example, an existing caller that allows a rotated token to be reused belongs in the refresh token rotation audit. A display issue unrelated to token processing is outside scope. Exclude unrelated pre-existing bugs from reproduction and root-cause investigation. They do not trigger repair plans or re-audits.
 
 ```text
           Cumulative audit
@@ -1544,7 +1570,7 @@ Combine objective quality checks such as the following:
 - Lint succeeds
 - No unresolved significant findings exist
 - User acceptance criteria are satisfied
-- An independent audit covers all task changes in the latest validated state
+- An independent audit covers the full cumulative task diff and affected existing behavior in the latest validated state
 
 When commits are enabled, the final reviewed SHA must match the current `HEAD`. Validation evidence must cover that commit, the ledger must account for every task commit, and the working tree must preserve existing user changes with no task-owned changes left uncommitted.
 
@@ -1568,7 +1594,7 @@ The following are possible initial settings:
 - **Additional investigation.** Before using `INVESTIGATE`, identify the facts to confirm and the evidence needed to decide. Allow one additional investigation per concern and record its count and result under the finding ID in the ledger. If uncertainty that affects acceptance remains afterward, record the missing evidence, mark the finding `BLOCKED`, and stop the loop.
 - **Previously decided findings.** The Repair Planner matches findings by root cause. Re-evaluate a resolved or otherwise previously decided finding under the same ID only when related code changes, a new failure example, or evidence that overturns the prior decision warrants it. If a finding is only rephrased, carry over the previous judgment. Keep the investigation and repair counts under the same ID.
 
-When fixes require another round, record the finding IDs and reasons in the ledger. Use a fresh, independent Auditor for each round, and verify the final state after the last change. If the current review and validation still apply after an investigation, use the new evidence to update triage in the same round.
+When in-scope fixes require another round, record the finding IDs and reasons in the ledger. Use a fresh, independent Auditor for each round, and verify the final state after the last change. If the current review and validation still apply after an investigation, use the new evidence to update triage in the same round.
 
 ---
 
@@ -1669,7 +1695,7 @@ The essence of this design is not increasing the number of agents, but incorpora
 | Required validation | After the commit, or on the completed working tree when commits are omitted |
 | Failed validation | Retain the failed commit and add a correction within the attempt limits |
 | Regression tests | In the same commit as the corresponding change |
-| Independent audit scope | Full cumulative diff from `BASE_SHA` to `HEAD_SHA` |
+| Independent audit scope | Full cumulative task diff to the validated state, plus existing code affected by target features or current changes |
 | Commit hashes | Record in the task ledger and final report |
 | Amend and squash | Prohibited |
 | Push and deploy | Require separate authorization |
