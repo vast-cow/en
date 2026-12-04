@@ -608,7 +608,6 @@ REPAIR_REQUIRED | NO_REPAIR_REQUIRED | BLOCKED
 `~/.agents/skills/verified-implement/SKILL.md`
 
 ```markdown
-
 ---
 name: verified-implement
 description: Implement code through independent validation, critical review, finding triage, and remediation until acceptance criteria are satisfied without unacceptable risk.
