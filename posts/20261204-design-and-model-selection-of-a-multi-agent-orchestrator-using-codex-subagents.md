@@ -567,10 +567,13 @@ Provide the evidence for the rejection.
 
 INVESTIGATE:
 Specify the facts to confirm and the evidence needed for a
-decision before requesting a targeted check. Allow at most one
-additional investigation per concern under its existing finding ID.
-Provide the investigation count and result for the ledger.
-If the investigation leaves uncertainty that affects acceptance,
+decision before requesting a targeted check. Allow up to two
+additional investigations per concern under its existing finding ID.
+Provide the count and result of each investigation for the ledger.
+If evidence needed for the acceptance decision is still missing after
+the first investigation and can reasonably be obtained, request a second.
+If material uncertainty about acceptance remains after the second
+investigation, or the necessary evidence cannot reasonably be obtained,
 identify the missing evidence, mark the finding BLOCKED, and
 return BLOCKED as the overall triage status.
 
@@ -582,6 +585,13 @@ Use INVESTIGATE or ESCALATE for material P0/P1 allegations
 that still need verification, subject to the investigation limit.
 
 ## Repair Planning
+
+Allow up to four repair attempts per root cause. Include corrections
+for validation failures before auditing in the same count.
+Before proposing a repair, check that the ledger shows fewer than
+four attempts for the cause and that the follow-up audit fits within
+the task limit of five independent audits, including the initial audit.
+If either limit prevents required work, return BLOCKED.
 
 For every FIX disposition, specify:
 
@@ -797,13 +807,16 @@ Wait for implementation and required validation to finish before auditing.
 # Workflow Limits
 
 MAX_REVIEW_CYCLES: 5
-MAX_SAME_FINDING_REPAIR_ATTEMPTS: 2
-MAX_SAME_FINDING_INVESTIGATIONS: 1
+MAX_SAME_FINDING_REPAIR_ATTEMPTS: 4
+MAX_SAME_FINDING_INVESTIGATIONS: 2
 
-Validation corrections count toward the existing repair attempt limit
-for any associated finding. For a failure without a finding ID, track
-attempts by failure cause and apply the same limit. Keep the count
-across corrective commits.
+The review limit applies to the whole task, including the initial audit.
+Count repair attempts by root cause, including corrections for
+validation failures before auditing. If a failure has no finding ID,
+track its cause and carry the count forward if an audit later identifies
+a finding with the same cause. Keep the count across corrective commits.
+A fourth attempt is allowed if the required audit can still take place.
+Report BLOCKED if the limits prevent another required attempt.
 
 These are safety limits, not completion criteria.
 
@@ -937,6 +950,7 @@ failures from new failures using evidence. An unavailable mandatory
 check is a blocker.
 
 If a failure can be fixed within the existing attempt limits,
+record the correction as a repair attempt for the same cause and
 send the failing check and evidence to the implementer for a
 correction to the same unit. Wait for READY_FOR_VALIDATION and
 the new diff. Retain the failed commit and its results, run Step 3
@@ -953,7 +967,9 @@ required checks pass.
 Confirm that each unit passed the required checks after any
 corrections. Identify the exact validated review state before
 spawning the auditor.
-Increment the review cycle counter.
+If MAX_REVIEW_CYCLES audits have already been run, report BLOCKED
+when another audit is required. Otherwise, increment the review
+cycle counter and proceed with the audit.
 
 ## Spawn an isolated auditor
 
@@ -1047,6 +1063,7 @@ Provide:
 - Current code state
 - Audit findings and their connection to the task
 - Validation evidence
+- Review cycles used
 - Previous repair attempts
 - Finding ledger
 
@@ -1090,11 +1107,14 @@ do not automatically mark it resolved.
 Require verification evidence.
 
 Before using INVESTIGATE, require the facts to confirm and the
-evidence needed for a decision. Allow at most one additional
-investigation per concern. Record its count and result in the
-ledger under the finding ID. If uncertainty that affects
-acceptance remains afterward, record the missing evidence and
-mark the finding BLOCKED.
+evidence needed for a decision. Allow up to two additional
+investigations per concern. Record the count and result of each
+investigation in the ledger under the finding ID. If evidence
+needed for the acceptance decision is still missing after the
+first investigation and can reasonably be obtained, run a second.
+If material uncertainty about acceptance remains after the second
+investigation, or the necessary evidence cannot reasonably be
+obtained, record the missing evidence and mark the finding BLOCKED.
 
 # Step 7: Evaluate
 
@@ -1135,7 +1155,9 @@ Prioritize:
 
 For each repair unit:
 
-1. Send only the current repair unit to the implementer.
+1. Confirm that each root cause in the current unit has a repair
+   attempt left and record one attempt for each cause. Send only
+   the current unit to the implementer.
 2. Wait for READY_FOR_VALIDATION and collect the unit's diff,
    including regression tests.
 3. Execute Step 3: Commit when enabled.
@@ -1574,15 +1596,15 @@ Combine objective quality checks such as the following:
 
 When commits are enabled, the final reviewed SHA must match the current `HEAD`. Validation evidence must cover that commit, the ledger must account for every task commit, and the working tree must preserve existing user changes with no task-owned changes left uncommitted.
 
-Also, to prevent infinite loops, set upper limits on the number of audits and the number of fixes for the same problem.
+To prevent infinite loops, set limits on independent audits, repair attempts, and additional investigations.
 
 The following are possible initial settings:
 
 | Setting | Initial Value |
 |---|---|
-| Maximum number of audits | 5 |
-| Maximum repair attempts for the same finding | 2 |
-| Maximum additional investigations into the same concern | 1 |
+| Maximum independent audits per task, including the initial audit | 5 |
+| Maximum repair attempts for the same root cause | 4 |
+| Maximum additional investigations into the same concern | 2 |
 | Verified, actionable, in-scope P0/P1 findings | Fix and verify |
 | Valid P2/P3 findings | Default to `DEFER` |
 | Improvements outside requirements | Treat as a separate task |
@@ -1591,7 +1613,8 @@ The following are possible initial settings:
 ### When to Continue the Revision Loop
 
 - **P2/P3 findings.** Record the reason for each deferral and the residual risk in the task ledger. Use `FIX` only when the evidence demonstrates an acceptance criterion violation, a concrete regression caused by the change, or an unacceptable risk. If only minor findings remain with justified deferrals and all other completion conditions are met, mark the round `COMPLETE`.
-- **Additional investigation.** Before using `INVESTIGATE`, identify the facts to confirm and the evidence needed to decide. Allow one additional investigation per concern and record its count and result under the finding ID in the ledger. If uncertainty that affects acceptance remains afterward, record the missing evidence, mark the finding `BLOCKED`, and stop the loop.
+- **Repair attempts.** Count each attempt against the same root cause, including corrections for validation failures before auditing. A fourth attempt is allowed if there is room for the required audit within the task limit. If a fifth attempt is needed, stop as `BLOCKED`.
+- **Additional investigation.** Before using `INVESTIGATE`, identify the facts to confirm and the evidence needed to decide. Allow up to two additional investigations per concern and record the count and result of each under the finding ID in the ledger. If evidence needed for the acceptance decision is still missing after the first investigation and can reasonably be obtained, conduct a second. If material uncertainty about acceptance remains after the second investigation, or the necessary evidence cannot reasonably be obtained, record the missing evidence, mark the finding `BLOCKED`, and stop the loop.
 - **Previously decided findings.** The Repair Planner matches findings by root cause. Re-evaluate a resolved or otherwise previously decided finding under the same ID only when related code changes, a new failure example, or evidence that overturns the prior decision warrants it. If a finding is only rephrased, carry over the previous judgment. Keep the investigation and repair counts under the same ID.
 
 When in-scope fixes require another round, record the finding IDs and reasons in the ledger. Use a fresh, independent Auditor for each round, and verify the final state after the last change. If the current review and validation still apply after an investigation, use the new evidence to update triage in the same round.
