@@ -828,12 +828,38 @@ before auditing. Step 9 governs overlap with final full verification.
 
 ## Waiting for Agents and Checks
 
-For long-running work, use completion notifications when available
-or wait on the existing agent or process session. If neither is
-available, check at intervals aligned with the timeout and expected
-progress reports. Keep ownership until you collect the agent result
-or command exit code, output, and failures, including timeouts.
-Record the outcome in the ledger.
+While a subagent works, first advance any work that is independent of
+its result and does not interfere with the audit target or verification
+results. Collect results as completion notifications arrive.
+
+When a required result is still pending and there is no independent work to
+advance, use the dedicated subagent wait tool available in the current
+Codex session. Normally wait 300–600 seconds per call, using the tool's
+documented timeout unit and allowed range. If the maximum is below
+300 seconds, use that maximum. Avoid short polling intervals when a
+completion notification can end the wait early.
+
+- On completion, collect the subagent's result and record the outcome
+  in the ledger.
+- If the wait times out, treat the result as pending. If the subagent is
+  still working and its result is required, repeat the long wait when
+  there is no independent work to advance.
+- On abnormal exit, record the cause if known and any missing results.
+  Follow the existing recovery procedure for the affected agent.
+- If the user interrupts, review the new instructions before
+  deciding whether to resume.
+
+If the dedicated tool is unavailable, rely on completion notifications
+or wait on the existing session. If neither is available, check at
+intervals suited to the expected duration. Skip redundant status checks,
+reasoning, routine progress updates, and duplicate wait calls while
+the state is unchanged.
+
+For verification commands, wait on the existing process session and
+collect the exit code, output, and failure evidence, including command
+timeouts.
+Record the outcome in the ledger. Follow the independent review and
+verification requirements in Steps 4, 5, and 9.
 
 # Workflow Limits
 
@@ -1694,7 +1720,17 @@ The Repair Planner retains past findings, rejection reasons, repair strategies, 
 
 This helps suppress the problem of repeatedly proposing the same repair strategy.
 
-For long-running agent work and verification, wait for completion notifications or on the existing session. If neither is available, check at intervals aligned with timeouts and expected progress reports. The Orchestrator collects the agent result, command exit codes, and failure evidence before advancing.
+### Waiting for Subagents
+
+While a subagent works, the Orchestrator advances work that can proceed independently of its result and does not interfere with the audit target or verification results. When a completion notification arrives, the Orchestrator collects the corresponding subagent result and records it in the ledger.
+
+When the result is needed and there is no independent work to advance, the Orchestrator uses the dedicated subagent wait tool provided by the current Codex session. Each wait normally lasts 300–600 seconds, subject to the tool's timeout unit and allowed range. If the maximum is below 300 seconds, use that maximum. Avoid short polling intervals when a completion notification can end the wait early.
+
+If the wait times out, the result stays pending. If the subagent is still working and its result is needed, check whether independent work can proceed and repeat the long wait as needed. If the subagent exits abnormally, record the cause if known and any missing results, then follow the existing recovery procedure. If the user interrupts, review the new instructions before deciding whether to resume.
+
+If the dedicated tool is unavailable, rely on completion notifications or wait on the existing session. If neither is available, check the status at intervals suited to the expected duration. While the state is unchanged, skip redundant status checks, reasoning, routine progress updates, and duplicate wait calls.
+
+Collect the exit code, output, and failure evidence for verification commands from the existing process session and record them in the ledger. Follow the Skill's independent review and final full verification steps to collect both results and check the completion criteria.
 
 ---
 
@@ -1896,12 +1932,15 @@ Evaluation metrics are as follows:
 - False-positive rate of audit findings
 - Number of repair loops
 - Intermediate partial runs, intermediate full runs, and final full runs
-- Manual wait checks per verification or agent session
+- Dedicated subagent wait tool calls
+- Manual status checks per verification or agent session
 - Token consumption
 - Execution time
 - Number of human interventions
 
-For workflow comparisons, hold the tasks and required quality checks constant. In the illustrative ledger, five full runs under the previous per-unit gate would become four partial runs, one intermediate full run, and one final full run, reducing full runs from five to two. Per-commit requirements or ambiguous impact can increase that count. A session that delivers a completion notification can require zero manual status checks. Count actual fallback checks where notifications or session waits are unavailable. Report elapsed time and token savings only from measured runs.
+For workflow comparisons, hold the tasks, independent review conditions, and mandatory checks constant. In the illustrative ledger, five full runs under the previous per-unit gate would become four partial runs, one intermediate full run, and one final full run, reducing full runs from five to two. Per-commit requirements or ambiguous impact can increase that count.
+
+Record dedicated wait tool calls and manual status checks separately. Count manual status checks when waiting tools and notifications cannot deliver the result. Report reductions in wait calls, manual status checks, elapsed time, and token consumption only to the extent measured in actual runs.
 
 Also measure whether independent triage improves quality enough to justify the additional reasoning cost.
 
